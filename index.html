@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kadr — bepul video yasash</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef0f7;--card:#fff;--ink:#17163a;--mut:#5d5c7a;--acc:#4b3df0}
+@media(prefers-color-scheme:dark){:root{--bg:#141329;--card:#201f3d;--ink:#eeedfb;--mut:#a9a8c8;--acc:#8b80ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;padding:20px}
+main{max-width:860px;margin:auto;display:grid;gap:20px;grid-template-columns:1fr 320px}
+h1{grid-column:1/-1;margin:0;font-size:2.2rem}
+section{background:var(--card);border-radius:14px;padding:16px}
+label{display:block;margin:0 0 14px;color:var(--mut)}
+input,textarea,select{width:100%;margin-top:4px;padding:8px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--mut);border-radius:8px}
+button,a.dl{display:block;width:100%;padding:12px;margin-top:8px;border:0;border-radius:8px;background:var(--acc);color:#fff;font:600 1rem system-ui;text-align:center;text-decoration:none;cursor:pointer}
+button:disabled{opacity:.5}
+canvas{width:100%;max-height:70vh;object-fit:contain;background:#000;border-radius:8px}
+@media(max-width:700px){main{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<h1>Kadr: rasmlardan video</h1>
+<section><canvas id="c" width="720" height="1280"></canvas><p id="st" role="status">Rasm tanlang.</p></section>
+<section>
+<label>Rasmlar<input id="files" type="file" accept="image/*" multiple></label>
+<label>Matn (har bir qator bitta rasmga)<textarea id="txt" rows="4"></textarea></label>
+<label>Har rasm necha soniya<input id="sec" type="number" value="3" min="1" max="15"></label>
+<label>Format<select id="fmt"><option value="720x1280">Vertikal (Reels, TikTok)</option><option value="1280x720">Gorizontal (YouTube)</option><option value="1080x1080">Kvadrat</option></select></label>
+<label>Musiqa (ixtiyoriy)<input id="music" type="file" accept="audio/*"></label>
+<button id="go">Video yasash</button>
+<div id="out"></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id),c=$('c'),x=c.getContext('2d');
+let imgs=[],busy=false;
+
+function draw(i,p){
+  const W=c.width,H=c.height,im=imgs[i];
+  x.fillStyle='#000';x.fillRect(0,0,W,H);
+  if(!im)return;
+  const s=Math.max(W/im.width,H/im.height)*(1+p*.08),w=im.width*s,h=im.height*s;
+  x.globalAlpha=Math.min(1,p*6+.05);
+  x.drawImage(im,(W-w)/2,(H-h)/2,w,h);
+  const t=($('txt').value.split('\n')[i]||'').trim();
+  if(t){
+    x.font='bold 48px system-ui';x.textAlign='center';x.lineJoin='round';
+    x.lineWidth=10;x.strokeStyle='#000';x.fillStyle='#fff';
+    const lines=[''];
+    for(const word of t.split(' ')){
+      const n=(lines.at(-1)+' '+word).trim();
+      if(x.measureText(n).width>W*.85&&lines.at(-1))lines.push(word);else lines[lines.length-1]=n;
+    }
+    lines.forEach((l,k)=>{const y=H*.85-(lines.length-1-k)*60;x.strokeText(l,W/2,y,W*.9);x.fillText(l,W/2,y,W*.9);});
+  }
+  x.globalAlpha=1;
+}
+function preview(){
+  if(busy)return;
+  [c.width,c.height]=$('fmt').value.split('x').map(Number);
+  draw(0,.5);
+}
+$('files').onchange=async e=>{
+  const res=await Promise.allSettled([...e.target.files].map(f=>createImageBitmap(f)));
+  imgs=res.filter(r=>r.status==='fulfilled').map(r=>r.value);
+  $('st').textContent=imgs.length+' ta rasm tayyor.';
+  preview();
+};
+$('fmt').onchange=$('txt').oninput=preview;
+
+$('go').onclick=async()=>{
+  if(!imgs.length){$('st').textContent='Avval rasm tanlang.';return;}
+  preview();busy=true;$('go').disabled=true;$('out').innerHTML='';
+  let ac,audio;
+  try{
+    const stream=c.captureStream(30),m=$('music').files[0];
+    if(m){
+      ac=new AudioContext();
+      const src=ac.createBufferSource();
+      src.buffer=await ac.decodeAudioData(await m.arrayBuffer());
+      src.loop=true;
+      const dest=ac.createMediaStreamDestination();
+      src.connect(dest);audio=src;
+      stream.addTrack(dest.stream.getAudioTracks()[0]);
+    }
+    const type=['video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+    const rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:5e6}),data=[];
+    rec.ondataavailable=e=>data.push(e.data);
+    const done=new Promise(r=>rec.onstop=r);
+    const dur=(Number($('sec').value)||3)*1000;
+    draw(0,0);rec.start();audio?.start();
+    const t0=performance.now();
+    await new Promise(res=>{
+      (function frame(now){
+        const el=Math.max(0,now-t0),i=Math.floor(el/dur);
+        if(i>=imgs.length)return res();
+        draw(i,(el%dur)/dur);
+        $('st').textContent=`Yozilmoqda: ${i+1}/${imgs.length}. Oynani yopmang.`;
+        requestAnimationFrame(frame);
+      })(t0);
+    });
+    rec.stop();await done;
+    const a=document.createElement('a');
+    a.className='dl';a.textContent='Videoni yuklab olish';
+    a.href=URL.createObjectURL(new Blob(data,{type}));
+    a.download='video.'+(type.includes('mp4')?'mp4':'webm');
+    $('out').append(a);
+    $('st').textContent='Video tayyor.';
+  }catch(err){
+    $('st').textContent='Video yasalmadi: '+err.message+'. Chrome brauzerida yoki boshqa fayl bilan urinib ko‘ring.';
+  }finally{
+    ac?.close();busy=false;$('go').disabled=false;
+  }
+};
+</script>
+</body>
+</html>
